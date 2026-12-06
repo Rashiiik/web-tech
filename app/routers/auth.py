@@ -5,7 +5,7 @@ from app import config
 from app.deps import get_mail_service
 from app.mail import MailService
 from app.models import User
-from app.otp import VERIFY_EMAIL, otp_service
+from app.otp import RESET_PASSWORD, VERIFY_EMAIL, otp_service
 from app.repositories import user_repo
 from app.schemas import EmailIn, LoginIn, RegisterIn, VerifyEmailIn
 from app.security import create_access_token, hash_password, verify_password
@@ -66,3 +66,16 @@ def login(body: LoginIn):
         raise HTTPException(403, "Please verify your email first")
     return {"accessToken": create_access_token(user), "tokenType": "bearer",
             "user": user_to_dict(user)}
+
+
+FORGOT_MESSAGE = "If that email is registered, a reset code has been sent."
+
+
+@router.post("/forgot-password")
+def forgot_password(body: EmailIn, mail: MailService = Depends(get_mail_service)):
+    user = user_repo.find_by_email(body.email)
+    if user is not None:
+        code = otp_service.generate(user.id, RESET_PASSWORD)
+        mail.send_otp(user.email, code)
+    # Same answer either way, so nobody can test which emails exist.
+    return {"message": FORGOT_MESSAGE}
