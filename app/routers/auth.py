@@ -1,13 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app import config
-
-from app.deps import get_mail_service
+from app.deps import get_current_user, get_mail_service
 from app.mail import MailService
 from app.models import User
 from app.otp import RESET_PASSWORD, VERIFY_EMAIL, otp_service
 from app.repositories import user_repo
-from app.schemas import EmailIn, LoginIn, RegisterIn, ResetPasswordIn, VerifyEmailIn
+from app.schemas import (ChangePasswordIn, EmailIn, LoginIn, RegisterIn, ResetPasswordIn,
+                         VerifyEmailIn)
 from app.security import create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -89,3 +89,11 @@ def reset_password(body: ResetPasswordIn):
     otp_service.verify(user.id, body.otp, RESET_PASSWORD)
     user.password_hash = hash_password(body.newPassword)
     return {"message": "Password has been reset. You can now log in."}
+
+
+@router.patch("/change-password")
+def change_password(body: ChangePasswordIn, user: User = Depends(get_current_user)):
+    if not verify_password(body.currentPassword, user.password_hash):
+        raise HTTPException(401, "Current password is wrong")
+    user.password_hash = hash_password(body.newPassword)
+    return {"message": "Password changed."}
