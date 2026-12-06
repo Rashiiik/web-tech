@@ -7,8 +7,8 @@ from app.mail import MailService
 from app.models import User
 from app.otp import VERIFY_EMAIL, otp_service
 from app.repositories import user_repo
-from app.schemas import EmailIn, RegisterIn, VerifyEmailIn
-from app.security import hash_password
+from app.schemas import EmailIn, LoginIn, RegisterIn, VerifyEmailIn
+from app.security import create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -55,3 +55,14 @@ def resend_otp(body: EmailIn, mail: MailService = Depends(get_mail_service)):
     code = otp_service.generate(user.id, VERIFY_EMAIL)
     mail.send_otp(user.email, code)
     return {"message": "A new code has been sent."}
+
+
+@router.post("/login")
+def login(body: LoginIn):
+    user = user_repo.find_by_email(body.email)
+    if user is None or not verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "Invalid email or password")
+    if not user.is_verified:
+        raise HTTPException(403, "Please verify your email first")
+    return {"accessToken": create_access_token(user), "tokenType": "bearer",
+            "user": user_to_dict(user)}
