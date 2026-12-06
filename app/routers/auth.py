@@ -1,11 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 
+from app import config
+
 from app.deps import get_mail_service
 from app.mail import MailService
 from app.models import User
 from app.otp import VERIFY_EMAIL, otp_service
 from app.repositories import user_repo
-from app.schemas import RegisterIn, VerifyEmailIn
+from app.schemas import EmailIn, RegisterIn, VerifyEmailIn
 from app.security import hash_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -37,3 +39,19 @@ def verify_email(body: VerifyEmailIn):
     otp_service.verify(user.id, body.otp, VERIFY_EMAIL)
     user.is_verified = True
     return {"message": "Email verified. You can now log in."}
+
+
+@router.post("/resend-otp")
+def resend_otp(body: EmailIn, mail: MailService = Depends(get_mail_service)):
+    user = user_repo.find_by_email(body.email)
+    if user is None:
+        raise HTTPException(404, "User not found")
+    if user.is_verified:
+        raise HTTPException(400, "Email is already verified")
+    elapsed = otp_service.seconds_since_last(user.id, VERIFY_EMAIL)
+    if elapsed is not None and elapsed < config.OTP_RESEND_COOLDOWN_SECONDS:
+        wait = int(config.OTP_RESEND_COOLDOWN_SECONDS - elapsed) + 1
+        raise HTTPException(429, f"Please wait {wait} seconds before asking for a new code")
+    code = otp_service.generate(user.id, VERIFY_EMAIL)
+    mail.send_otp(user.email, code)
+    return {"message": "A new code has been sent."}
