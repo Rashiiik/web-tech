@@ -78,3 +78,12 @@ def update_order(order_id: int, body: OrderUpdate, user: User = Depends(get_curr
     if body.slot is not None:
         order.slot = body.slot
     return order_to_dict(order)
+
+
+@router.delete("/{order_id}")
+def cancel_order(order_id: int, user: User = Depends(get_current_user)):
+    order = get_order_or_404(order_id)
+    check_owner(order, user)
+    check_booked(order)
+    order.status = CANCELLED
+    return order_to_dict(order)
