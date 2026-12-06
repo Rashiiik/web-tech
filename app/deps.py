@@ -27,3 +27,14 @@ def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer
     if not user.is_verified:
         raise HTTPException(403, "Please verify your email first")
     return user
+
+
+def require_roles(*roles: str):
+    """Roles guard: 403 if the logged-in user has none of the given roles."""
+
+    def checker(user: User = Depends(get_current_user)) -> User:
+        if user.role not in roles:
+            raise HTTPException(403, "You do not have permission to do this")
+        return user
+
+    return checker
