@@ -1,0 +1,35 @@
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.catalogue import tests_service
+from app.deps import require_roles
+from app.models import PATIENT, Order, User
+from app.repositories import order_repo
+from app.schemas import OrderCreate
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+BOOKED = "booked"
+CANCELLED = "cancelled"
+
+
+def order_to_dict(order: Order) -> dict:
+    return {"id": order.id, "userId": order.user_id, "testIds": order.test_ids,
+            "slot": order.slot, "total": order.total, "status": order.status}
+
+
+def total_for(test_ids: list[int]) -> float:
+    """Check every test exists and add up the prices; 400 on an unknown test."""
+    total = 0
+    for test_id in test_ids:
+        test = tests_service.find_by_id(test_id)
+        if test is None:
+            raise HTTPException(400, f"Unknown test id {test_id}")
+        total += test.price
+    return total
+
+
+@router.post("", status_code=201)
+def create_order(body: OrderCreate, user: User = Depends(require_roles(PATIENT))):
+    order = Order(id=0, user_id=user.id, test_ids=body.testIds, slot=body.slot,
+                  total=total_for(body.testIds), status=BOOKED)
+    return order_to_dict(order_repo.create(order))
