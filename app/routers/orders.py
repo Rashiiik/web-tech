@@ -4,7 +4,7 @@ from app.catalogue import tests_service
 from app.deps import get_current_user, require_roles
 from app.models import ADMIN, PATIENT, Order, User
 from app.repositories import order_repo
-from app.schemas import OrderCreate
+from app.schemas import OrderCreate, OrderUpdate
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -59,4 +59,22 @@ def check_owner(order: Order, user: User, allow_admin: bool = False) -> None:
 def get_order(order_id: int, user: User = Depends(get_current_user)):
     order = get_order_or_404(order_id)
     check_owner(order, user, allow_admin=True)
+    return order_to_dict(order)
+
+
+def check_booked(order: Order) -> None:
+    if order.status != BOOKED:
+        raise HTTPException(409, f"Order is {order.status}; only booked orders can change")
+
+
+@router.patch("/{order_id}")
+def update_order(order_id: int, body: OrderUpdate, user: User = Depends(get_current_user)):
+    order = get_order_or_404(order_id)
+    check_owner(order, user)
+    check_booked(order)
+    if body.testIds is not None:
+        order.total = total_for(body.testIds)
+        order.test_ids = body.testIds
+    if body.slot is not None:
+        order.slot = body.slot
     return order_to_dict(order)
