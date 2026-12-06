@@ -40,3 +40,23 @@ def list_orders(user: User = Depends(get_current_user)):
     """Admins see every order; patients see only their own."""
     orders = order_repo.find_all() if user.role == ADMIN else order_repo.find_by_user(user.id)
     return [order_to_dict(o) for o in orders]
+
+
+def get_order_or_404(order_id: int) -> Order:
+    order = order_repo.find_by_id(order_id)
+    if order is None:
+        raise HTTPException(404, "Order not found")
+    return order
+
+
+def check_owner(order: Order, user: User, allow_admin: bool = False) -> None:
+    if order.user_id == user.id or (allow_admin and user.role == ADMIN):
+        return
+    raise HTTPException(403, "This order belongs to someone else")
+
+
+@router.get("/{order_id}")
+def get_order(order_id: int, user: User = Depends(get_current_user)):
+    order = get_order_or_404(order_id)
+    check_owner(order, user, allow_admin=True)
+    return order_to_dict(order)
