@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.catalogue import tests_service
-from app.deps import require_roles
-from app.models import PATIENT, Order, User
+from app.deps import get_current_user, require_roles
+from app.models import ADMIN, PATIENT, Order, User
 from app.repositories import order_repo
 from app.schemas import OrderCreate
 
@@ -33,3 +33,10 @@ def create_order(body: OrderCreate, user: User = Depends(require_roles(PATIENT))
     order = Order(id=0, user_id=user.id, test_ids=body.testIds, slot=body.slot,
                   total=total_for(body.testIds), status=BOOKED)
     return order_to_dict(order_repo.create(order))
+
+
+@router.get("")
+def list_orders(user: User = Depends(get_current_user)):
+    """Admins see every order; patients see only their own."""
+    orders = order_repo.find_all() if user.role == ADMIN else order_repo.find_by_user(user.id)
+    return [order_to_dict(o) for o in orders]
