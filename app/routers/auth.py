@@ -7,7 +7,7 @@ from app.mail import MailService
 from app.models import User
 from app.otp import RESET_PASSWORD, VERIFY_EMAIL, otp_service
 from app.repositories import user_repo
-from app.schemas import EmailIn, LoginIn, RegisterIn, VerifyEmailIn
+from app.schemas import EmailIn, LoginIn, RegisterIn, ResetPasswordIn, VerifyEmailIn
 from app.security import create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -79,3 +79,13 @@ def forgot_password(body: EmailIn, mail: MailService = Depends(get_mail_service)
         mail.send_otp(user.email, code)
     # Same answer either way, so nobody can test which emails exist.
     return {"message": FORGOT_MESSAGE}
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordIn):
+    user = user_repo.find_by_email(body.email)
+    if user is None:
+        raise HTTPException(400, "Invalid or already used code")
+    otp_service.verify(user.id, body.otp, RESET_PASSWORD)
+    user.password_hash = hash_password(body.newPassword)
+    return {"message": "Password has been reset. You can now log in."}
