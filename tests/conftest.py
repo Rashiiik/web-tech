@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import clock  # noqa: E402
 from mail_service import get_mail_service  # noqa: E402
 from main import app, seed_admin  # noqa: E402
-from repositories import otp_repo, tests_repo, users_repo  # noqa: E402
+from repositories import otp_repo, refresh_tokens_repo, tests_repo, users_repo  # noqa: E402
 
 PATIENT = {"name": "Rahim", "email": "rahim@example.com", "password": "Patient@123"}
 ADMIN = {"email": "admin@reportbox.test", "password": "admin123"}
@@ -47,6 +47,7 @@ def client(mail):
     users_repo.clear()
     otp_repo.clear()
     tests_repo.clear()
+    refresh_tokens_repo.clear()
     seed_admin()
     app.dependency_overrides[get_mail_service] = lambda: mail
     yield TestClient(app)  # no "with": the startup seeding of sample tests does not run

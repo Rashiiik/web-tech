@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 import tests_service
 from auth_router import router as auth_router
+from oauth_router import router as oauth_router
 from config import ADMIN_EMAIL, ADMIN_PASSWORD, SEED_TESTS
 from repositories import users_repo
 from security import hash_secret
@@ -31,8 +32,14 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="ReportBox API (Auth + Test catalogue)", lifespan=lifespan)
+app = FastAPI(
+    title="ReportBox API (Auth + Test catalogue)",
+    lifespan=lifespan,
+    # Pre-fills the client_id in the Authorize pop-up at /docs.
+    swagger_ui_init_oauth={"clientId": "reportbox-docs"},
+)
 app.include_router(auth_router)
+app.include_router(oauth_router)
 app.include_router(tests_router)
 app.include_router(users_router)
 

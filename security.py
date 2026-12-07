@@ -9,7 +9,7 @@ import jwt  # PyJWT
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import OAuth2PasswordBearer
 
 from config import ACCESS_TOKEN_MINUTES, SECRET_KEY
 from repositories import users_repo
@@ -22,7 +22,9 @@ ph = PasswordHasher()
 # Used when the email is unknown, so a wrong email and a wrong password take the same time.
 DUMMY_HASH = ph.hash("dummy-password")
 
-bearer_scheme = HTTPBearer(auto_error=False)  # we raise our own 401
+# Reads "Authorization: Bearer <token>". tokenUrl points /docs' Authorize button at /oauth/token.
+# auto_error=False: we raise our own 401 messages.
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="oauth/token", auto_error=False)
 
 
 # ---------- hashing (passwords and OTP codes) ----------
@@ -62,13 +64,13 @@ def unauthorized(detail: str) -> HTTPException:
 # ---------- Guard 1: authentication (401) ----------
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    token: str | None = Depends(oauth2_scheme),
 ) -> dict:
-    if credentials is None:
+    if token is None:
         raise unauthorized("Missing token")
     try:
         payload = jwt.decode(
-            credentials.credentials,
+            token,
             SECRET_KEY,
             algorithms=[ALGORITHM],  # never let the token choose the algorithm
             issuer=ISSUER,

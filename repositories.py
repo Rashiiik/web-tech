@@ -1,4 +1,4 @@
-"""In-memory storage: users[], otps[], tests[] behind small repository classes.
+"""In-memory storage: users[], otps[], tests[], refresh tokens[] behind small repository classes.
 A server restart clears everything."""
 import itertools
 
@@ -79,7 +79,34 @@ class TestsRepository:
         self._ids = itertools.count(1)
 
 
+class RefreshTokensRepository:
+    """OAuth refresh tokens. Only a hash of each token is kept.
+    family_id links a token to the ones it was rotated into, so a whole chain can be revoked."""
+
+    def __init__(self):
+        self.tokens: list[dict] = []
+        self._ids = itertools.count(1)
+
+    def create(self, **data) -> dict:
+        record = {"id": next(self._ids), **data}
+        self.tokens.append(record)
+        return record
+
+    def find_by_hash(self, token_hash: str):
+        return next((t for t in self.tokens if t["token_hash"] == token_hash), None)
+
+    def revoke_family(self, family_id: str) -> None:
+        for t in self.tokens:
+            if t["family_id"] == family_id:
+                t["revoked"] = True
+
+    def clear(self) -> None:
+        self.tokens = []
+        self._ids = itertools.count(1)
+
+
 # One shared instance of each (the "database").
 users_repo = UsersRepository()
 otp_repo = OtpRepository()
 tests_repo = TestsRepository()
+refresh_tokens_repo = RefreshTokensRepository()
