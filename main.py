@@ -13,6 +13,7 @@ from config import ADMIN_EMAIL, ADMIN_PASSWORD, SEED_TESTS
 from repositories import users_repo
 from security import hash_secret
 from tests_router import router as tests_router
+from users_router import router as users_router
 
 
 def seed_admin() -> None:
@@ -33,6 +34,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="ReportBox API (Auth + Test catalogue)", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(tests_router)
+app.include_router(users_router)
 
 
 @app.get("/")

@@ -5,7 +5,7 @@ import otp_service
 from mail_service import MailService, get_mail_service
 from repositories import users_repo
 from schemas import ChangePasswordIn, EmailIn, LoginIn, RegisterIn, ResetPasswordIn, VerifyEmailIn
-from security import create_access_token, get_current_user, hash_secret, verify_secret
+from security import create_access_token, get_current_user, hash_secret, revoke_tokens, verify_secret
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -94,6 +94,7 @@ def reset_password(body: ResetPasswordIn):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired OTP")
     otp_service.verify(user["id"], body.otp, otp_service.RESET_PASSWORD)
     user["password_hash"] = hash_secret(body.newPassword)
+    revoke_tokens(user)  # sign out everywhere after a reset
     return {"message": "Password has been reset. You can now log in with the new password."}
 
 
@@ -104,4 +105,12 @@ def change_password(body: ChangePasswordIn, user: dict = Depends(get_current_use
     if body.currentPassword == body.newPassword:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "New password must be different from the current one")
     user["password_hash"] = hash_secret(body.newPassword)
-    return {"message": "Password changed."}
+    revoke_tokens(user)  # old tokens stop working; log in again with the new password
+    return {"message": "Password changed. Log in again with the new password."}
+
+
+@router.post("/logout")
+def logout(user: dict = Depends(get_current_user)):
+    """POST, not GET, so a link can't log you out. Ends access for this user's tokens."""
+    revoke_tokens(user)
+    return {"message": "Logged out."}

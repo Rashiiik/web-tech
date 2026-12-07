@@ -40,7 +40,11 @@ each test, and fake the clock for the OTP expiry and resend tests.
 | POST | /auth/login | – | 403 if not verified; returns `accessToken` |
 | POST | /auth/forgot-password | – | same reply whether or not the email exists |
 | POST | /auth/reset-password | – | `{email, otp, newPassword}` |
-| PATCH | /auth/change-password | JWT | `{currentPassword, newPassword}`; 401 if current is wrong |
+| PATCH | /auth/change-password | JWT | `{currentPassword, newPassword}`; 401 if current is wrong; old tokens stop working |
+| POST | /auth/logout | JWT | ends access: the old token gets 401 |
+| GET | /auth/me | JWT | your own profile |
+| GET | /users | admin | all users |
+| GET | /users/{id} | owner / admin | ownership rule: 403 for someone else's profile |
 | POST | /tests | admin | `{name, category, price, turnaroundHours, fasting}` |
 | GET | /tests | verified user | `?category=&sort=price&page=&limit=` (sort also takes `-price`, `name`, `-name`) |
 | GET | /tests/{id} | verified user | 404 if unknown |
@@ -48,7 +52,17 @@ each test, and fake the clock for the OTP expiry and resend tests.
 | DELETE | /tests/{id} | admin | 204; 404 if unknown |
 
 OTP rules: 6 digits, stored as an argon2 hash, valid 10 minutes, single use, blocked after 5
-wrong tries. Passwords are hashed with argon2.
+wrong tries. Passwords are hashed with argon2id.
+
+## Why JWT and not sessions
+
+This is an API that a separate client (Postman, a mobile app, the orders service) calls, so a
+self-contained token fits better than a server-side session: any server with the key can verify it
+and no session store is needed. The token holds only `sub`, `role` and a version number; the server
+fixes the algorithm (HS256) and checks the signature, `exp`, `iss` and `aud`. Tokens are sent in the
+`Authorization` header, not a cookie, so CSRF does not apply. The usual JWT weakness is that a token
+can't be revoked before it expires, so each user has a `token_version`: logout and password changes
+bump it and every older token gets 401.
 
 ## Layout
 
@@ -57,14 +71,15 @@ main.py            app + routers, seeds the admin and sample tests
 config.py          settings from .env
 clock.py           now(); tests replace it to fake the clock
 repositories.py    UsersRepository, OtpRepository, TestsRepository (in-memory lists)
-security.py        argon2 + JWT, JWT guard (get_current_user) and roles guard (require_role)
+security.py        argon2 + JWT, JWT guard (get_current_user), roles guard (require_role), revoke_tokens
 mail_service.py    MailService.send_otp
 otp_service.py     OtpService.generate / verify
 schemas.py         request bodies
 auth_router.py     the 7 /auth endpoints
 tests_service.py   TestsService: create, list, find_by_id, update, delete
 tests_router.py    the /tests endpoints
-tests/             pytest integration tests
+users_router.py    /auth/me and /users, with the ownership rule
+tests/             pytest integration tests (auth, catalogue, access: expired token, logout, ownership)
 postman/           collection (Auth + Tests folders) and local environment
 ```
 

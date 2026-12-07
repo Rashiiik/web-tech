@@ -49,6 +49,8 @@ def create_access_token(user: dict) -> str:
         "exp": now + timedelta(minutes=ACCESS_TOKEN_MINUTES),
         "iss": ISSUER,
         "aud": AUDIENCE,
+        # Bumped on logout and password change, so older tokens stop working.
+        "ver": user.get("token_version", 0),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -81,7 +83,15 @@ def get_current_user(
     # Only verified users may use protected routes.
     if user is None or not user["is_verified"]:
         raise unauthorized("Invalid token")
+    # A JWT can't be deleted, so logout works by making this user's older tokens invalid.
+    if payload.get("ver") != user.get("token_version", 0):
+        raise unauthorized("Token has been revoked. Log in again.")
     return user
+
+
+def revoke_tokens(user: dict) -> None:
+    """Logout and password changes: every token issued before now stops working."""
+    user["token_version"] = user.get("token_version", 0) + 1
 
 
 # ---------- Guard 2: authorization (403) ----------
