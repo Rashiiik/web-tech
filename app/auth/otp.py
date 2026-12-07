@@ -4,8 +4,8 @@ import time
 
 from fastapi import HTTPException
 
-from app import config
-from app.repositories import OtpRepository, otp_repo
+from app.auth.repository import OtpRepository, otp_repo
+from app.core import config
 
 VERIFY_EMAIL = "VERIFY_EMAIL"
 RESET_PASSWORD = "RESET_PASSWORD"

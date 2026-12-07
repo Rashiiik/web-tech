@@ -1,7 +1,7 @@
 import smtplib
 from email.message import EmailMessage
 
-from app import config
+from app.core import config
 
 
 class MailService:

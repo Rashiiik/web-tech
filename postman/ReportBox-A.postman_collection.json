@@ -116,7 +116,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.environment.set(\"token\", pm.response.json().accessToken);"
+                  "const data = pm.response.json();",
+                  "pm.environment.set(\"token\", data.accessToken);",
+                  "pm.environment.set(\"csrfToken\", data.csrfToken);"
                 ]
               }
             }
@@ -201,6 +203,257 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"currentPassword\": \"newpass123\",\n  \"newPassword\": \"finalpass123\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "pm.environment.set(\"token\", data.accessToken);",
+                  "pm.environment.set(\"csrfToken\", data.csrfToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "OAuth 2.0 + PKCE + OIDC",
+      "item": [
+        {
+          "name": "OIDC Discovery",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/.well-known/openid-configuration",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ".well-known",
+                "openid-configuration"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Authorize & Consent (PKCE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/oauth/authorize",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "oauth",
+                "authorize"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "client_id", "value": "reportbox-web", "type": "text" },
+                { "key": "redirect_uri", "value": "http://localhost:8000/oauth/callback-demo", "type": "text" },
+                { "key": "response_type", "value": "code", "type": "text" },
+                { "key": "scope", "value": "openid profile email orders:read orders:write", "type": "text" },
+                { "key": "state", "value": "{{oauthState}}", "type": "text" },
+                { "key": "code_challenge", "value": "{{codeChallenge}}", "type": "text" },
+                { "key": "code_challenge_method", "value": "S256", "type": "text" },
+                { "key": "email", "value": "{{email}}", "type": "text" },
+                { "key": "password", "value": "secret123", "type": "text" },
+                { "key": "decision", "value": "approve", "type": "text" }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const verifier = pm.variables.replaceIn('{{$guid}}{{$guid}}');",
+                  "const hash = CryptoJS.SHA256(verifier);",
+                  "const challenge = CryptoJS.enc.Base64.stringify(hash).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
+                  "pm.environment.set('codeVerifier', verifier);",
+                  "pm.environment.set('codeChallenge', challenge);",
+                  "pm.environment.set('oauthState', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "if (data.code) pm.environment.set('oauthCode', data.code);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Exchange Code for Tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/oauth/token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "authorization_code", "type": "text" },
+                { "key": "client_id", "value": "reportbox-web", "type": "text" },
+                { "key": "code", "value": "{{oauthCode}}", "type": "text" },
+                { "key": "redirect_uri", "value": "http://localhost:8000/oauth/callback-demo", "type": "text" },
+                { "key": "code_verifier", "value": "{{codeVerifier}}", "type": "text" }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "pm.environment.set('token', data.access_token);",
+                  "pm.environment.set('oauthRefreshToken', data.refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OAuth Refresh Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/oauth/token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "refresh_token", "type": "text" },
+                { "key": "client_id", "value": "reportbox-web", "type": "text" },
+                { "key": "refresh_token", "value": "{{oauthRefreshToken}}", "type": "text" }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "pm.environment.set('token', data.access_token);",
+                  "pm.environment.set('oauthRefreshToken', data.refresh_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "UserInfo",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/oauth/userinfo",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "oauth",
+                "userinfo"
+              ]
             }
           }
         }
@@ -405,7 +658,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.environment.set(\"token\", pm.response.json().accessToken);"
+                  "const data = pm.response.json();",
+                  "pm.environment.set(\"token\", data.accessToken);",
+                  "pm.environment.set(\"csrfToken\", data.csrfToken);"
                 ]
               }
             }

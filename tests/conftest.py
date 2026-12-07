@@ -5,8 +5,8 @@ os.environ["BCRYPT_ROUNDS"] = "4"  # fast hashing in tests
 import pytest
 from fastapi.testclient import TestClient
 
-from app import seed
-from app.deps import get_mail_service
+from app.core.deps import get_mail_service
+from app.db import seed
 from app.main import app
 
 

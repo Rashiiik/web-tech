@@ -1,4 +1,4 @@
-from app import otp as otp_module
+from app.auth import otp as otp_module
 from helpers import PASSWORD, admin_headers, login, register, verified_patient
 
 EMAIL = "pat@example.com"

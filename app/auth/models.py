@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from datetime import datetime
 
 PATIENT = "patient"
 ADMIN = "admin"
@@ -28,20 +27,15 @@ class Otp:
 
 
 @dataclass
-class LabTest:
-    id: int
-    name: str
-    category: str
-    price: float
-    turnaround_hours: int
-    fasting_required: bool = False
-
-
-@dataclass
-class Order:
+class RefreshToken:
     id: int
     user_id: int
-    test_ids: list[int]
-    slot: datetime
-    total: float
-    status: str = "booked"
+    family_id: str
+    token_hash: str
+    scope: str
+    client_id: str | None
+    created_at: float
+    expires_at: float
+    used: bool = False
+    revoked: bool = False
+    replaced_by_id: int | None = None

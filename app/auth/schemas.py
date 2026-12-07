@@ -1,5 +1,3 @@
-from datetime import datetime
-
 from pydantic import BaseModel, EmailStr, Field
 
 Password = Field(min_length=6, max_length=72)
@@ -34,13 +32,3 @@ class ResetPasswordIn(BaseModel):
 class ChangePasswordIn(BaseModel):
     currentPassword: str
     newPassword: str = Password
-
-
-class OrderCreate(BaseModel):
-    testIds: list[int] = Field(min_length=1)
-    slot: datetime
-
-
-class OrderUpdate(BaseModel):
-    testIds: list[int] | None = Field(default=None, min_length=1)
-    slot: datetime | None = None

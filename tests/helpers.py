@@ -1,4 +1,4 @@
-from app import config
+from app.core import config
 
 PASSWORD = "secret123"
 
