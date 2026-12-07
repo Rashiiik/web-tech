@@ -16,7 +16,8 @@ uvicorn app.main:app --reload
 
 - API docs: http://localhost:8000/docs
 - Emails go to Mailpit (`docker run -p 1025:1025 -p 8025:8025 axllent/mailpit`, inbox at
-  http://localhost:8025). Without Mailpit the OTP is printed in the server console.
+  http://localhost:8025). To send real emails instead, fill the Gmail block in `.env`
+  (needs a Gmail App Password). If sending fails, the OTP is printed in the server console.
 - Seeded admin: `admin@reportbox.com` / `admin123` (change in `.env`).
 
 ## Tests

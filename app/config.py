@@ -11,6 +11,9 @@ BCRYPT_ROUNDS = int(os.getenv("BCRYPT_ROUNDS", "12"))
 MAIL_HOST = os.getenv("MAIL_HOST", "localhost")
 MAIL_PORT = int(os.getenv("MAIL_PORT", "1025"))
 MAIL_FROM = os.getenv("MAIL_FROM", "no-reply@reportbox.com")
+MAIL_USER = os.getenv("MAIL_USER", "")
+MAIL_PASSWORD = os.getenv("MAIL_PASSWORD", "")
+MAIL_STARTTLS = os.getenv("MAIL_STARTTLS", "false").lower() == "true"
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@reportbox.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
