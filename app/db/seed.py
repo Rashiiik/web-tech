@@ -28,7 +28,6 @@ def seed_oauth_clients() -> None:
                 "http://localhost:8000/oauth/callback-demo",
             ],
             allowed_scopes=list(SUPPORTED_SCOPES),
-            is_public=True,
         )
     )
 

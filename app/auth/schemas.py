@@ -29,6 +29,11 @@ class ResetPasswordIn(BaseModel):
     newPassword: str = Password
 
 
+class LogoutIn(BaseModel):
+    refreshToken: str | None = None
+    allDevices: bool = False
+
+
 class ChangePasswordIn(BaseModel):
     currentPassword: str
     newPassword: str = Password

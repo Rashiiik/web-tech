@@ -30,12 +30,7 @@ class Otp:
 class RefreshToken:
     id: int
     user_id: int
-    family_id: str
     token_hash: str
     scope: str
-    client_id: str | None
-    created_at: float
     expires_at: float
-    used: bool = False
     revoked: bool = False
-    replaced_by_id: int | None = None

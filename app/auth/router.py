@@ -1,7 +1,4 @@
-import hmac
-import secrets
-
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.mail import MailService
 from app.auth.models import User
@@ -11,23 +8,17 @@ from app.auth.schemas import (
     ChangePasswordIn,
     EmailIn,
     LoginIn,
+    LogoutIn,
     RegisterIn,
     ResetPasswordIn,
     VerifyEmailIn,
 )
-from app.auth.tokens import (
-    issue_token_pair,
-    revoke_refresh_token,
-    rotate_refresh_token,
-)
+from app.auth.tokens import issue_token_pair, revoke_refresh_token
 from app.core import config
 from app.core.deps import get_current_user, get_mail_service
 from app.core.security import hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-REFRESH_COOKIE_NAME = "refresh_token"
-CSRF_COOKIE_NAME = "csrf_token"
 
 
 def user_to_dict(user: User) -> dict:
@@ -38,59 +29,6 @@ def user_to_dict(user: User) -> dict:
         "role": user.role,
         "isVerified": user.is_verified,
     }
-
-
-def set_session_cookies(response: Response, raw_refresh: str) -> str:
-    """Set HttpOnly refresh cookie + readable CSRF double-submit cookie."""
-    csrf_token = secrets.token_urlsafe(24)
-    max_age = config.REFRESH_TOKEN_EXPIRES_DAYS * 86400
-    response.set_cookie(
-        key=REFRESH_COOKIE_NAME,
-        value=raw_refresh,
-        max_age=max_age,
-        httponly=True,
-        samesite="lax",
-        secure=config.COOKIE_SECURE,
-        path="/auth",
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        max_age=max_age,
-        httponly=False,
-        samesite="lax",
-        secure=config.COOKIE_SECURE,
-        path="/",
-    )
-    return csrf_token
-
-
-def clear_session_cookies(response: Response) -> None:
-    response.delete_cookie(
-        key=REFRESH_COOKIE_NAME,
-        httponly=True,
-        samesite="lax",
-        secure=config.COOKIE_SECURE,
-        path="/auth",
-    )
-    response.delete_cookie(
-        key=CSRF_COOKIE_NAME,
-        httponly=False,
-        samesite="lax",
-        secure=config.COOKIE_SECURE,
-        path="/",
-    )
-
-
-def verify_csrf(request: Request) -> None:
-    cookie_csrf = request.cookies.get(CSRF_COOKIE_NAME)
-    header_csrf = request.headers.get("X-CSRF-Token")
-    if (
-        not cookie_csrf
-        or not header_csrf
-        or not hmac.compare_digest(cookie_csrf, header_csrf)
-    ):
-        raise HTTPException(403, "Invalid or missing CSRF token")
 
 
 @router.post("/register", status_code=201)
@@ -137,49 +75,29 @@ def resend_otp(body: EmailIn, mail: MailService = Depends(get_mail_service)):
 
 
 @router.post("/login")
-def login(body: LoginIn, response: Response):
+def login(body: LoginIn):
     user = user_repo.find_by_email(body.email)
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Invalid email or password")
     if not user.is_verified:
         raise HTTPException(403, "Please verify your email first")
-    access_token, raw_refresh, _ = issue_token_pair(user)
-    csrf_token = set_session_cookies(response, raw_refresh)
+    access_token, raw_refresh = issue_token_pair(user)
     return {
         "accessToken": access_token,
-        "tokenType": "bearer",
+        "refreshToken": raw_refresh,
+        "tokenType": "Bearer",
         "expiresIn": config.ACCESS_TOKEN_EXPIRES_MINUTES * 60,
-        "csrfToken": csrf_token,
-        "user": user_to_dict(user),
-    }
-
-
-@router.post("/refresh")
-def refresh(request: Request, response: Response):
-    verify_csrf(request)
-    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
-    if not raw_refresh:
-        raise HTTPException(401, "Missing refresh token")
-    user, access_token, new_raw_refresh, _ = rotate_refresh_token(
-        raw_refresh, expected_client_id=None
-    )
-    csrf_token = set_session_cookies(response, new_raw_refresh)
-    return {
-        "accessToken": access_token,
-        "tokenType": "bearer",
-        "expiresIn": config.ACCESS_TOKEN_EXPIRES_MINUTES * 60,
-        "csrfToken": csrf_token,
         "user": user_to_dict(user),
     }
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response):
-    verify_csrf(request)
-    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
-    if raw_refresh:
-        revoke_refresh_token(raw_refresh, expected_client_id=None)
-    clear_session_cookies(response)
+def logout(body: LogoutIn | None = None, user: User = Depends(get_current_user)):
+    body = body or LogoutIn()
+    if body.allDevices:
+        refresh_token_repo.revoke_all_for_user(user.id)
+    elif body.refreshToken:
+        revoke_refresh_token(body.refreshToken)
     return {"message": "Logged out."}
 
 

@@ -39,11 +39,11 @@ def test_wrong_otp_then_blocked_on_sixth_attempt(client, mail):
     for _ in range(5):
         res = verify(client, EMAIL, wrong_code(code))
         assert res.status_code == 400
-        assert res.json()["detail"] == "Wrong code"
+        assert res.json()["error"]["message"] == "Wrong code"
     # 6th attempt is blocked even with the right code
     res = verify(client, EMAIL, code)
     assert res.status_code == 400
-    assert "Too many" in res.json()["detail"]
+    assert "Too many" in res.json()["error"]["message"]
 
 
 # 5
@@ -54,7 +54,7 @@ def test_expired_otp_is_rejected(client, mail, monkeypatch):
     monkeypatch.setattr(otp_module, "now", lambda: later)  # fake clock: 10 min later
     res = verify(client, EMAIL, code)
     assert res.status_code == 400
-    assert res.json()["detail"] == "Code has expired"
+    assert res.json()["error"]["message"] == "Code has expired"
 
 
 # 6

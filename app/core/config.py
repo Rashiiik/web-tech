@@ -8,8 +8,6 @@ JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-secret-change-me-in-production-00
 ACCESS_TOKEN_EXPIRES_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRES_MINUTES", "15"))
 REFRESH_TOKEN_EXPIRES_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRES_DAYS", "7"))
 AUTH_CODE_TTL_SECONDS = int(os.getenv("AUTH_CODE_TTL_SECONDS", "60"))
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
-ISSUER = os.getenv("ISSUER", "http://localhost:8000")
 BCRYPT_ROUNDS = int(os.getenv("BCRYPT_ROUNDS", "12"))
 
 MAIL_HOST = os.getenv("MAIL_HOST", "localhost")

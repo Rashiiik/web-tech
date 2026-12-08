@@ -67,21 +67,15 @@ class RefreshTokenRepository:
     def create(
         self,
         user_id: int,
-        family_id: str,
         token_hash: str,
         scope: str,
-        client_id: str | None,
-        created_at: float,
         expires_at: float,
     ) -> RefreshToken:
         token = RefreshToken(
             id=store.next_id(store.refresh_tokens),
             user_id=user_id,
-            family_id=family_id,
             token_hash=token_hash,
             scope=scope,
-            client_id=client_id,
-            created_at=created_at,
             expires_at=expires_at,
         )
         store.refresh_tokens.append(token)
@@ -91,11 +85,6 @@ class RefreshTokenRepository:
         return next(
             (t for t in store.refresh_tokens if t.token_hash == token_hash), None
         )
-
-    def revoke_family(self, family_id: str) -> None:
-        for t in store.refresh_tokens:
-            if t.family_id == family_id:
-                t.revoked = True
 
     def revoke_all_for_user(self, user_id: int) -> None:
         for t in store.refresh_tokens:

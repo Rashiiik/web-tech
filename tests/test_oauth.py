@@ -1,50 +1,39 @@
-import secrets
 from urllib.parse import parse_qs, urlsplit
 
-from helpers import PASSWORD, admin_headers, login, register
-
 from app.core import config, security
+from helpers import PASSWORD, register, verified_patient
 
-EMAIL = "oauthpat@example.com"
 CLIENT_ID = "reportbox-web"
 REDIRECT_URI = "http://localhost:3000/callback"
+EMAIL = "pat@example.com"
 
 
-def _verified_user(client, mail, email=EMAIL):
-    register(client, email)
-    client.post("/auth/verify-email", json={"email": email, "otp": mail.last_code(email)})
-
-
-def _pkce_pair():
-    verifier = secrets.token_urlsafe(48)
-    challenge = security.pkce_s256(verifier)
-    return verifier, challenge
+def _create_verified_user(client, mail, email=EMAIL):
+    register(client, email, PASSWORD)
+    client.post(
+        "/auth/verify-email",
+        json={"email": email, "otp": mail.last_code(email)},
+    )
 
 
 def _authorize(
     client,
-    *,
-    scope="openid profile email orders:read orders:write",
-    state="state-123",
-    code_challenge=None,
-    nonce="nonce-abc",
     email=EMAIL,
     password=PASSWORD,
+    scope="orders:read orders:write",
+    state="xyz123",
     decision="approve",
+    redirect_uri=REDIRECT_URI,
+    client_id=CLIENT_ID,
 ):
-    if code_challenge is None:
-        _, code_challenge = _pkce_pair()
     return client.post(
         "/oauth/authorize",
         data={
-            "client_id": CLIENT_ID,
-            "redirect_uri": REDIRECT_URI,
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
             "response_type": "code",
             "scope": scope,
             "state": state,
-            "code_challenge": code_challenge,
-            "code_challenge_method": "S256",
-            "nonce": nonce,
             "email": email,
             "password": password,
             "decision": decision,
@@ -53,367 +42,318 @@ def _authorize(
     )
 
 
-def test_oidc_discovery_metadata(client):
-    res = client.get("/.well-known/openid-configuration")
-    assert res.status_code == 200
-    data = res.json()
-    assert data["issuer"] == config.ISSUER
-    assert data["authorization_endpoint"].endswith("/oauth/authorize")
-    assert data["token_endpoint"].endswith("/oauth/token")
-    assert data["userinfo_endpoint"].endswith("/oauth/userinfo")
-    assert "S256" in data["code_challenge_methods_supported"]
-    assert "authorization_code" in data["grant_types_supported"]
+def _query_params(location: str) -> dict[str, str]:
+    parsed = urlsplit(location)
+    return {k: v[0] for k, v in parse_qs(parsed.query).items()}
 
 
-def test_full_pkce_oidc_flow(client, mail):
-    _verified_user(client, mail)
-    verifier, challenge = _pkce_pair()
-    state = "xyz-state"
-    nonce = "xyz-nonce"
+def test_authorization_code_full_flow_and_orders_access(client, mail):
+    _create_verified_user(client, mail)
 
-    # Step 1: GET authorize screen
     page = client.get(
         "/oauth/authorize",
         params={
             "client_id": CLIENT_ID,
             "redirect_uri": REDIRECT_URI,
             "response_type": "code",
-            "scope": "openid profile email orders:read orders:write",
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "nonce": nonce,
+            "scope": "orders:read orders:write",
+            "state": "abc",
         },
     )
     assert page.status_code == 200
-    assert "ReportBox Demo Client" in page.text
+    assert "Sign in to ReportBox" in page.text
 
-    # Step 2 & 3: User signs in & consents -> redirect back with code & state
-    auth_res = _authorize(
-        client,
-        state=state,
-        code_challenge=challenge,
-        nonce=nonce,
-    )
+    auth_res = _authorize(client, state="abc")
     assert auth_res.status_code == 302
-    location = auth_res.headers["location"]
-    assert location.startswith(REDIRECT_URI)
-    params = parse_qs(urlsplit(location).query)
-    assert params["state"] == [state]
-    code = params["code"][0]
+    params = _query_params(auth_res.headers["location"])
+    assert params["state"] == "abc"
+    code = params["code"]
 
-    # Step 4 & 5: Exchange code + code_verifier for tokens
-    token_res = client.post(
+    tok = client.post(
         "/oauth/token",
         data={
             "grant_type": "authorization_code",
             "client_id": CLIENT_ID,
             "code": code,
             "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
         },
     )
-    assert token_res.status_code == 200
-    assert token_res.headers.get("cache-control") == "no-store"
-    tokens = token_res.json()
-    assert tokens["token_type"] == "Bearer"
-    assert tokens["access_token"]
-    assert tokens["refresh_token"]
-    assert tokens["id_token"]
+    assert tok.status_code == 200
+    assert tok.headers["cache-control"] == "no-store"
+    body = tok.json()
+    assert body["token_type"] == "Bearer"
+    assert body["expires_in"] == config.ACCESS_TOKEN_EXPIRES_MINUTES * 60
+    assert body["scope"] == "orders:read orders:write"
+    assert body["access_token"]
+    assert body["refresh_token"]
 
-    # Validate OIDC ID token claims
-    id_claims = security.decode_id_token(tokens["id_token"], audience=CLIENT_ID)
-    assert id_claims is not None
-    assert id_claims["iss"] == config.ISSUER
-    assert id_claims["aud"] == CLIENT_ID
-    assert id_claims["nonce"] == nonce
-    assert id_claims["name"] == "Test Patient"
-    assert id_claims["email"] == EMAIL
-    assert id_claims["email_verified"] is True
+    orders = client.get(
+        "/orders",
+        headers={"Authorization": f"Bearer {body['access_token']}"},
+    )
+    assert orders.status_code == 200
 
-    # Step 6: Call UserInfo & Resource Server API with Bearer access token
-    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    ui = client.get("/oauth/userinfo", headers=headers)
-    assert ui.status_code == 200
-    assert ui.json()["email"] == EMAIL
 
-    created = client.post(
+def test_consent_denied_redirects_with_access_denied(client, mail):
+    _create_verified_user(client, mail)
+    res = _authorize(client, decision="deny", state="st-99")
+    assert res.status_code == 302
+    params = _query_params(res.headers["location"])
+    assert params["error"] == "access_denied"
+    assert params["state"] == "st-99"
+
+
+def test_unknown_client_or_unregistered_redirect_uri_is_400(client):
+    res1 = client.get(
+        "/oauth/authorize",
+        params={
+            "client_id": "unknown-client",
+            "redirect_uri": REDIRECT_URI,
+            "response_type": "code",
+        },
+    )
+    assert res1.status_code == 400
+
+    res2 = client.get(
+        "/oauth/authorize",
+        params={
+            "client_id": CLIENT_ID,
+            "redirect_uri": "http://evil.example/cb",
+            "response_type": "code",
+        },
+    )
+    assert res2.status_code == 400
+
+
+def test_authorization_code_is_single_use(client, mail):
+    _create_verified_user(client, mail)
+    code = _query_params(_authorize(client).headers["location"])["code"]
+
+    payload = {
+        "grant_type": "authorization_code",
+        "client_id": CLIENT_ID,
+        "code": code,
+        "redirect_uri": REDIRECT_URI,
+    }
+    first = client.post("/oauth/token", data=payload)
+    assert first.status_code == 200
+
+    replay = client.post("/oauth/token", data=payload)
+    assert replay.status_code == 400
+    assert replay.json()["error"] == "invalid_grant"
+
+
+def test_expired_authorization_code_is_rejected(client, mail, monkeypatch):
+    _create_verified_user(client, mail)
+    code = _query_params(_authorize(client).headers["location"])["code"]
+
+    later = security.now() + config.AUTH_CODE_TTL_SECONDS + 1
+    monkeypatch.setattr(security, "now", lambda: later)
+
+    res = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": CLIENT_ID,
+            "code": code,
+            "redirect_uri": REDIRECT_URI,
+        },
+    )
+    assert res.status_code == 400
+    assert res.json()["error"] == "invalid_grant"
+
+
+def test_password_grant_returns_oauth_tokens_and_accesses_orders(client, mail):
+    _create_verified_user(client, mail)
+    res = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": EMAIL,
+            "password": PASSWORD,
+            "scope": "orders:read orders:write",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["token_type"] == "Bearer"
+    assert body["access_token"]
+    assert body["refresh_token"]
+    assert body["scope"] == "orders:read orders:write"
+
+    orders = client.get(
+        "/orders",
+        headers={"Authorization": f"Bearer {body['access_token']}"},
+    )
+    assert orders.status_code == 200
+
+
+def test_password_grant_rejects_bad_creds_unverified_and_bad_scope(client, mail):
+    register(client, "unverified@example.com", PASSWORD)
+    res_unverified = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": "unverified@example.com",
+            "password": PASSWORD,
+        },
+    )
+    assert res_unverified.status_code == 400
+    assert res_unverified.json()["error"] == "invalid_grant"
+
+    _create_verified_user(client, mail)
+    res_wrong_pw = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": EMAIL,
+            "password": "wrong-password",
+        },
+    )
+    assert res_wrong_pw.status_code == 400
+    assert res_wrong_pw.json()["error"] == "invalid_grant"
+
+    res_bad_scope = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": EMAIL,
+            "password": PASSWORD,
+            "scope": "admin:all",
+        },
+    )
+    assert res_bad_scope.status_code == 400
+    assert res_bad_scope.json()["error"] == "invalid_scope"
+
+
+def test_refresh_token_grant_rotates_and_invalidates_old_token(client, mail):
+    _create_verified_user(client, mail)
+    tok1 = client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": EMAIL, "password": PASSWORD},
+    ).json()
+
+    refreshed = client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": tok1["refresh_token"]},
+    )
+    assert refreshed.status_code == 200
+    tok2 = refreshed.json()
+    assert tok2["access_token"]
+    assert tok2["refresh_token"] != tok1["refresh_token"]
+
+    reuse = client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": tok1["refresh_token"]},
+    )
+    assert reuse.status_code == 400
+    assert reuse.json()["error"] == "invalid_grant"
+
+
+def test_expired_refresh_token_is_rejected(client, mail, monkeypatch):
+    _create_verified_user(client, mail)
+    tok = client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": EMAIL, "password": PASSWORD},
+    ).json()
+
+    later = security.now() + config.REFRESH_TOKEN_EXPIRES_DAYS * 86400 + 1
+    monkeypatch.setattr(security, "now", lambda: later)
+
+    res = client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]},
+    )
+    assert res.status_code == 400
+    assert res.json()["error"] == "invalid_grant"
+
+
+def test_revoke_endpoint_invalidates_refresh_token(client, mail):
+    _create_verified_user(client, mail)
+    tok = client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": EMAIL, "password": PASSWORD},
+    ).json()
+
+    rev = client.post("/oauth/revoke", data={"token": tok["refresh_token"]})
+    assert rev.status_code == 200
+    assert rev.json() == {"revoked": True}
+
+    res = client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]},
+    )
+    assert res.status_code == 400
+    assert res.json()["error"] == "invalid_grant"
+
+
+def test_password_reset_and_change_revoke_existing_refresh_tokens(client, mail):
+    headers = verified_patient(client, mail, EMAIL)
+    tok1 = client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": EMAIL, "password": PASSWORD},
+    ).json()
+
+    assert client.patch(
+        "/auth/change-password",
+        headers=headers,
+        json={"currentPassword": PASSWORD, "newPassword": "changed123"},
+    ).status_code == 200
+
+    res1 = client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": tok1["refresh_token"]},
+    )
+    assert res1.status_code == 400
+
+    tok2 = client.post(
+        "/oauth/token",
+        data={"grant_type": "password", "username": EMAIL, "password": "changed123"},
+    ).json()
+
+    client.post("/auth/forgot-password", json={"email": EMAIL})
+    assert client.post(
+        "/auth/reset-password",
+        json={
+            "email": EMAIL,
+            "otp": mail.last_code(EMAIL),
+            "newPassword": "resetpass123",
+        },
+    ).status_code == 200
+
+    res2 = client.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "refresh_token": tok2["refresh_token"]},
+    )
+    assert res2.status_code == 400
+
+
+def test_scope_enforcement_orders_read_cannot_write(client, mail):
+    _create_verified_user(client, mail)
+    tok = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "password",
+            "username": EMAIL,
+            "password": PASSWORD,
+            "scope": "orders:read",
+        },
+    ).json()
+    headers = {"Authorization": f"Bearer {tok['access_token']}"}
+
+    assert client.get("/orders", headers=headers).status_code == 200
+    post_res = client.post(
         "/orders",
         headers=headers,
         json={"testIds": [1], "slot": "2026-12-20T09:00:00"},
     )
-    assert created.status_code == 201
-    listed = client.get("/orders", headers=headers)
-    assert listed.status_code == 200
-    assert len(listed.json()) == 1
+    assert post_res.status_code == 403
 
 
-def test_scope_enforcement_read_only_token(client, mail):
-    _verified_user(client, mail)
-    verifier, challenge = _pkce_pair()
-    auth_res = _authorize(client, scope="orders:read", code_challenge=challenge)
-    code = parse_qs(urlsplit(auth_res.headers["location"]).query)["code"][0]
-
-    tokens = client.post(
+def test_unsupported_grant_type_returns_oauth_error(client):
+    res = client.post(
         "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
-        },
-    ).json()
-    assert "id_token" not in tokens
-
-    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    assert client.get("/orders", headers=headers).status_code == 200
-    assert (
-        client.post(
-            "/orders",
-            headers=headers,
-            json={"testIds": [1], "slot": "2026-12-20T09:00:00"},
-        ).status_code
-        == 403
+        data={"grant_type": "client_credentials"},
     )
-    assert client.get("/oauth/userinfo", headers=headers).status_code == 403
-
-
-def test_consent_denial_redirects_access_denied(client, mail):
-    _verified_user(client, mail)
-    _, challenge = _pkce_pair()
-    res = _authorize(client, state="deny-state", code_challenge=challenge, decision="deny")
-    assert res.status_code == 302
-    params = parse_qs(urlsplit(res.headers["location"]).query)
-    assert params["error"] == ["access_denied"]
-    assert params["state"] == ["deny-state"]
-
-
-def test_oauth_security_checks(client, mail, monkeypatch):
-    _verified_user(client, mail)
-    verifier, challenge = _pkce_pair()
-
-    # Unregistered redirect_uri -> 400 directly, no redirect
-    bad_redirect = client.get(
-        "/oauth/authorize",
-        params={
-            "client_id": CLIENT_ID,
-            "redirect_uri": "https://evil.example.com/steal",
-            "response_type": "code",
-            "scope": "openid",
-            "state": "s1",
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        },
-    )
-    assert bad_redirect.status_code == 400
-
-    # Plain code_challenge_method rejected
-    plain = client.get(
-        "/oauth/authorize",
-        params={
-            "client_id": CLIENT_ID,
-            "redirect_uri": REDIRECT_URI,
-            "response_type": "code",
-            "scope": "openid",
-            "state": "s1",
-            "code_challenge": verifier,
-            "code_challenge_method": "plain",
-        },
-    )
-    assert plain.status_code == 400
-
-    # Wrong code_verifier rejected
-    auth_res = _authorize(client, code_challenge=challenge)
-    code = parse_qs(urlsplit(auth_res.headers["location"]).query)["code"][0]
-    wrong_verifier = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": secrets.token_urlsafe(48),
-        },
-    )
-    assert wrong_verifier.status_code == 400
-    assert wrong_verifier.json()["error"] == "invalid_grant"
-
-    # Mismatched redirect_uri rejected
-    wrong_redir = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code,
-            "redirect_uri": "http://localhost:8000/oauth/callback-demo",
-            "code_verifier": verifier,
-        },
-    )
-    assert wrong_redir.status_code == 400
-    assert wrong_redir.json()["error"] == "invalid_grant"
-
-    # Valid exchange succeeds, then replay of the same code revokes its refresh family
-    ok = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
-        },
-    )
-    assert ok.status_code == 200
-    issued_refresh = ok.json()["refresh_token"]
-
-    replay = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
-        },
-    )
-    assert replay.status_code == 400
-    assert replay.json()["error"] == "invalid_grant"
-
-    # Refresh token issued from that code was revoked on code replay
-    after_replay = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": issued_refresh,
-        },
-    )
-    assert after_replay.status_code == 400
-    assert after_replay.json()["error"] == "invalid_grant"
-
-    # Expired authorization code rejected
-    t0 = 1_700_000_000.0
-    monkeypatch.setattr(security, "now", lambda: t0)
-    verifier2, challenge2 = _pkce_pair()
-    auth_res2 = _authorize(client, code_challenge=challenge2)
-    code2 = parse_qs(urlsplit(auth_res2.headers["location"]).query)["code"][0]
-    monkeypatch.setattr(security, "now", lambda: t0 + config.AUTH_CODE_TTL_SECONDS + 1)
-    expired = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code2,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier2,
-        },
-    )
-    assert expired.status_code == 400
-    assert expired.json()["error"] == "invalid_grant"
-
-
-def test_oauth_refresh_rotation_reuse_and_token_isolation(client, mail):
-    _verified_user(client, mail)
-    verifier, challenge = _pkce_pair()
-    auth_res = _authorize(client, code_challenge=challenge)
-    code = parse_qs(urlsplit(auth_res.headers["location"]).query)["code"][0]
-
-    tok1 = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": CLIENT_ID,
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
-        },
-    ).json()
-    rt1 = tok1["refresh_token"]
-
-    # Isolation: OAuth refresh token cannot be used on first-party /auth/refresh
-    login_res = login(client, EMAIL)
-    first_party_csrf = login_res.json()["csrfToken"]
-    first_party_rt = login_res.cookies.get("refresh_token")
-
-    client.cookies.clear()
-    client.cookies.set("refresh_token", rt1, path="/auth")
-    client.cookies.set("csrf_token", first_party_csrf, path="/")
-    cross_1 = client.post("/auth/refresh", headers={"X-CSRF-Token": first_party_csrf})
-    assert cross_1.status_code == 401
-
-    # Isolation: first-party refresh token cannot be used on /oauth/token
-    cross_2 = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": first_party_rt,
-        },
-    )
-    assert cross_2.status_code == 400
-    assert cross_2.json()["error"] == "invalid_grant"
-
-    # Rotate rt1 -> rt2
-    rot = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": rt1,
-        },
-    )
-    assert rot.status_code == 200
-    rt2 = rot.json()["refresh_token"]
-    assert rt2 != rt1
-
-    # Replay rt1 -> invalid_grant and revokes rt2
-    replay = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": rt1,
-        },
-    )
-    assert replay.status_code == 400
-    assert replay.json()["error"] == "invalid_grant"
-
-    after = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": rt2,
-        },
-    )
-    assert after.status_code == 400
-    assert after.json()["error"] == "invalid_grant"
-
-
-def test_admin_can_register_oauth_client_patient_forbidden(client, mail):
-    _verified_user(client, mail)
-    pat_token = login(client, EMAIL).json()["accessToken"]
-    pat_res = client.post(
-        "/oauth/clients",
-        headers={"Authorization": f"Bearer {pat_token}"},
-        json={
-            "clientId": "mobile-app",
-            "name": "Mobile App",
-            "redirectUris": ["myapp://callback"],
-        },
-    )
-    assert pat_res.status_code == 403
-
-    adm_res = client.post(
-        "/oauth/clients",
-        headers=admin_headers(client),
-        json={
-            "clientId": "mobile-app",
-            "name": "Mobile App",
-            "redirectUris": ["myapp://callback"],
-            "allowedScopes": ["openid", "orders:read"],
-        },
-    )
-    assert adm_res.status_code == 201
-    assert adm_res.json()["clientId"] == "mobile-app"
+    assert res.status_code == 400
+    assert res.json()["error"] == "unsupported_grant_type"
